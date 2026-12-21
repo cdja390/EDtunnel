@@ -3,7 +3,9 @@ import { connect } from 'cloudflare:sockets';
 
 // How to generate your own UUID:
 // [Windows] Press "Win + R", input cmd and run:  Powershell -NoExit -Command "[guid]::NewGuid()"
-let userID = 'd342d11e-d424-4583-b36e-524ab1f0afa4';
+// Do NOT hardcode a real UUID here. The UUID is read only from the UUID environment variable / secret.
+// Placeholder only; requests are refused until env.UUID is configured.
+let userID = '';
 
 const ProxyIPs = ['ni.radically.pro', 'ipdb.rr.nu', 'usa.revil.link'];
 
@@ -16,9 +18,7 @@ let ProxyIP = ProxyIPs[Math.floor(Math.random() * ProxyIPs.length)];
 
 let dohURL = 'https://dns.google/dns-query'; // https://cloudflare-dns.com/dns-query 
 
-if (!isValidUUID(userID)) {
-	throw new Error('uuid is invalid');
-}
+// UUID validation happens per request in fetch(), after reading env.UUID.
 
 export default {
 	/**
@@ -30,7 +30,14 @@ export default {
 	async fetch(request, env, ctx) {
 		// uuid_validator(request);
 		try {
-			userID = env.UUID || userID;
+			const configuredUUID = typeof env.UUID === 'string' ? env.UUID.trim() : '';
+			if (!configuredUUID || !isConfiguredUUIDList(configuredUUID)) {
+				return new Response('UUID is not configured. Set the UUID environment variable / secret (for example: wrangler secret put UUID, or the Cloudflare Dashboard).', {
+					status: 500,
+					headers: { "Content-Type": "text/plain;charset=utf-8" },
+				});
+			}
+			userID = configuredUUID;
 			ProxyIP = env.PROXYIP || ProxyIP;
 			dohURL = env.DNS_RESOLVER_URL || dohURL;
 			let userID_Path = userID;
@@ -42,12 +49,8 @@ export default {
 				const url = new URL(request.url);
 				switch (url.pathname) {
 					case `/cf`: {
-						return new Response(JSON.stringify(request.cf, null, 4), {
-							status: 200,
-							headers: {
-								"Content-Type": "application/json;charset=utf-8",
-							},
-						});
+						// Disabled: previously returned request.cf to anyone without authentication.
+						return new Response('Not found', { status: 404 });
 					}
 					case `/${userID_Path}`: {
 						const วเลสConfig = getวเลสConfig(userID, request.headers.get('Host'));
@@ -576,6 +579,13 @@ function base64ToArrayBuffer(base64Str) {
  * @param {string} uuid The string to validate as a UUID.
  * @returns {boolean} True if the string is a valid UUID, false otherwise.
  */
+// Returns true only if every comma-separated entry is a well-formed, non-placeholder UUID.
+function isConfiguredUUIDList(value) {
+	const placeholder = '00000000-0000-0000-0000-000000000000';
+	const parts = value.split(',').map((v) => v.trim());
+	return parts.length > 0 && parts.every((v) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v) && v.toLowerCase() !== placeholder);
+}
+
 function isValidUUID(uuid) {
 	const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[4][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 	return uuidRegex.test(uuid);
